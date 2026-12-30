@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Судоку — Telegram Mini App</title>
+  <!-- Официальный скрипт Telegram Web App -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: var(--tg-theme-bg-color, #ffffff);
+      --sec-bg: var(--tg-theme-secondary-bg-color, #f2f4f7);
+      --text: var(--tg-theme-text-color, #18181b);
+      --hint: var(--tg-theme-hint-color, #71717a);
+      --accent: var(--tg-theme-button-color, #2481cc);
+      --accent-text: var(--tg-theme-button-text-color, #ffffff);
+      --danger: #e53935;
+      --border-light: rgba(128, 128, 128, 0.25);
+      --border-bold: rgba(128, 128, 128, 0.75);
+      --cell-highlight: rgba(36, 129, 204, 0.12);
+      --cell-same-num: rgba(36, 129, 204, 0.26);
+      --cell-selected: rgba(36, 129, 204, 0.42);
+      --cell-error-bg: rgba(229, 57, 53, 0.18);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: var(--tg-theme-bg-color, #1c1c1e);
+        --sec-bg: var(--tg-theme-secondary-bg-color, #2c2c2e);
+        --text: var(--tg-theme-text-color, #f4f4f5);
+        --hint: var(--tg-theme-hint-color, #a1a1aa);
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    body {
+      margin: 0;
+      padding: 10px 12px 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 420px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Верхняя панель */
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 14px;
+      font-weight: 500;
+      padding: 0 2px;
+    }
+
+    .difficulty-select {
+      background: var(--sec-bg);
+      color: var(--text);
+      border: 1px solid var(--border-light);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 13px;
+      font-weight: 600;
+      outline: none;
+      cursor: pointer;
+    }
+
+    .stats {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      color: var(--hint);
+    }
+
+    .stats span b {
+      color: var(--text);
+    }
+
+    .mistakes-danger {
+      color: var(--danger) !important;
+    }
+
+    /* Игровое поле 9x9 */
+    .board {
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      display: grid;
+      grid-template-columns: repeat(9, 1fr);
+      grid-template-rows: repeat(9, 1fr);
+      border: 2px solid var(--border-bold);
+      border-radius: 8px;
+      overflow: hidden;
+      background-color: var(--bg);
+    }
+
+    .cell {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(18px, 5.5vw, 24px);
+      font-weight: 500;
+      border-right: 1px solid var(--border-light);
+      border-bottom: 1px solid var(--border-light);
+      cursor: pointer;
+      transition: background-color 0.1s ease;
+    }
+
+    /* Границы блоков 3x3 */
+    .cell[data-col="2"], .cell[data-col="5"] {
+      border-right: 2px solid var(--border-bold);
+    }
+    .cell[data-col="8"] {
+      border-right: none;
+    }
+    .cell[data-row="2"], .cell[data-row="5"] {
+      border-bottom: 2px solid var(--border-bold);
+    }
+    .cell[data-row="8"] {
+      border-bottom: none;
+    }
+
+    .cell.fixed {
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .cell.user-val {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .cell.highlight {
+      background-color: var(--cell-highlight);
+    }
+
+    .cell.same-num {
+      background-color: var(--cell-same-num);
+    }
+
+    .cell.selected {
+      background-color: var(--cell-selected);
+    }
+
+    .cell.error {
+      color: var(--danger) !important;
+      background-color: var(--cell-error-bg);
+    }
+
+    /* Заметки (карандаш) внутри клетки */
+    .notes-grid {
+      position: absolute;
+      inset: 2px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: repeat(3, 1fr);
+      pointer-events: none;
+    }
+
+    .note-num {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(8px, 2.4vw, 11px);
+      line-height: 1;
+      color: var(--hint);
+      font-weight: 500;
+    }
+
+    /* Панель инструментов */
+    .tools {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+
+    .tool-btn {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      background: var(--sec-bg);
+      color: var(--text);
+      border: none;
+      border-radius: 10px;
+      padding: 8px 4px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.08s, opacity 0.15s;
+    }
+
+    .tool-btn:active {
+      transform: scale(0.95);
+    }
+
+    .tool-btn.active {
+      background: var(--accent);
+      color: var(--accent-text);
+    }
+
+    .tool-btn svg {
+      width: 20px;
+      height: 20px;
+      fill: currentColor;
+    }
+
+    .badge {
+      position: absolute;
+      top: 4px;
+      right: 6px;
+      font-size: 9px;
+      padding: 1px 4px;
+      border-radius: 6px;
+      background: var(--accent);
+      color: var(--accent-text);
+      font-weight: 700;
+    }
+
+    .tool-btn.active .badge {
+      background: var(--accent-text);
+      color: var(--accent);
+    }
+
+    /* Цифровая клавиатура */
+    .numpad {
+      display: grid;
+      grid-template-columns: repeat(9, 1fr);
+      gap: 5px;
+    }
+
+    .num-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 48px;
+      background: var(--sec-bg);
+      color: var(--accent);
+      border: none;
+      border-radius: 10px;
+      font-size: 20px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.08s, opacity 0.2s;
+    }
+
+    .num-btn:active {
+      transform: scale(0.92);
+    }
+
+    .num-btn.completed {
+      opacity: 0.25;
+      pointer-events: none;
+    }
+
+    .num-count {
+      font-size: 9px;
+      color: var(--hint);
+      font-weight: 500;
+      margin-top: 1px;
+    }
+
+    .new-game-btn {
+      width: 100%;
+      padding: 12px;
+      border: none;
+      border-radius: 10px;
+      background: var(--accent);
+      color: var(--accent-text);
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .new-game-btn:active {
+      opacity: 0.85;
+    }
+
+    /* Модальное окно победы / проигрыша */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(3px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 100;
+    }
+
+    .modal-overlay.show {
+      display: flex;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 320px;
+      background: var(--bg);
+      color: var(--text);
+      border-radius: 16px;
+      padding: 24px 20px;
+      text-align: center;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+    }
+
+    .modal h2 {
+      margin: 0 0 8px;
+      font-size: 22px;
+    }
+
+    .modal p {
+      margin: 0 0 18px;
+      color: var(--hint);
+      font-size: 14px;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="top-bar">
+      <select id="difficulty" class="difficulty-select" aria-label="Сложность">
+        <option value="easy">Лёгкий</option>
+        <option value="medium" selected>Средний</option>
+        <option value="hard">Сложный</option>
+      </select>
+      <div class="stats">
+        <span>Ошибки: <b id="mistakes">0</b>/3</span>
+        <span id="timer">00:00</span>
+      </div>
+    </div>
+
+    <div id="board" class="board"></div>
+
+    <div class="tools">
+      <button class="tool-btn" id="btn-undo" title="Отменить">
+        <svg viewBox="0 0 24 24"><path d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z"/></svg>
+        Отмена
+      </button>
+      <button class="tool-btn" id="btn-erase" title="Стереть">
+        <svg viewBox="0 0 24 24"><path d="M16.24 3.56l4.95 4.94c.78.79.78 2.05 0 2.84L12 20.53a4.008 4.008 0 0 1-5.66 0L2.81 17c-.78-.79-.78-2.05 0-2.84l10.6-10.6c.79-.78 2.05-.78 2.83 0M4.22 15.58l3.54 3.53c.78.79 2.04.79 2.83 0l3.53-3.53-4.95-4.95-4.95 4.95z"/></svg>
+        Стереть
+      </button>
+      <button class="tool-btn" id="btn-notes" title="Режим заметок">
+        <span class="badge" id="notes-badge">OFF</span>
+        <svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 0 0 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+        Заметки
+      </button>
+      <button class="tool-btn" id="btn-hint" title="Подсказка">
+        <span class="badge" id="hints-left">3</span>
+        <svg viewBox="0 0 24 24"><path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/></svg>
+        Подсказка
+      </button>
+    </div>
+
+    <div class="numpad" id="numpad"></div>
+
+    <button class="new-game-btn" id="btn-new-game">Новая игра</button>
+  </div>
+
+  <div class="modal-overlay" id="modal">
+    <div class="modal">
+      <h2 id="modal-title">Победа!</h2>
+      <p id="modal-text"></p>
+      <button class="new-game-btn" id="modal-btn">Играть снова</button>
+    </div>
+  </div>
+
+  <script>
+    // Инициализация Telegram Web App
+    const tg = window.Telegram?.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+    }
+
+    function haptic(type = "light") {
+      if (!tg?.HapticFeedback) return;
+      if (["success", "error", "warning"].includes(type)) {
+        tg.HapticFeedback.notificationOccurred(type);
+      } else {
+        tg.HapticFeedback.impactOccurred(type);
+      }
+    }
+
+    // Состояние игры
+    let solution = [];
+    let board = [];
+    let fixed = [];
+    let notes = [];
+    let history = [];
+    let selected = null; // { r, c }
+    let noteMode = false;
+    let mistakes = 0;
+    let hintsLeft = 3;
+    let seconds = 0;
+    let timerId = null;
+    let gameOver = false;
+
+    const DIFFICULTY_HOLES = {
+      easy: 34,
+      medium: 45,
+      hard: 53
+    };
+
+    // Генератор и решатель судоку
+    function shuffle(arr) {
+      const a = [...arr];
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+
+    function isValid(grid, r, c, num) {
+      for (let i = 0; i < 9; i++) {
+        if (grid[r][i] === num || grid[i][c] === num) return false;
+      }
+      const br = Math.floor(r / 3) * 3;
+      const bc = Math.floor(c / 3) * 3;
+      for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 3; j++) {
+          if (grid[br + i][bc + j] === num) return false;
+        }
+      }
+      return true;
+    }
+
+    function solveGrid(grid) {
+      for (let r = 0; r < 9; r++) {
+        for (let c = 0; c < 9; c++) {
+          if (grid[r][c] === 0) {
+            const nums = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+            for (const n of nums) {
+              if (isValid(grid, r, c, n)) {
+                grid[r][c] = n;
+                if (solveGrid(grid)) return true;
+                grid[r][c] = 0;
+              }
+            }
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    function countSolutions(grid, limit = 2) {
+      let count = 0;
+      function backtrack() {
+        if (count >= limit) return;
+        for (let r = 0; r < 9; r++) {
+          for (let c = 0; c < 9; c++) {
+            if (grid[r][c] === 0) {
+              for (let n = 1; n <= 9; n++) {
+                if (isValid(grid, r, c, n)) {
+                  grid[r][c] = n;
+                  backtrack();
+                  grid[r][c] = 0;
+                  if (count >= limit) return;
+                }
+              }
+              return;
+            }
+          }
+        }
+        count++;
+      }
+      backtrack();
+      return count;
+    }
+
+    function generatePuzzle(difficulty) {
+      const full = Array.from({ length: 9 }, () => Array(9).fill(0));
+      // Заполняем 3 диагональных блока 3x3
+      for (let box = 0; box < 9; box += 3) {
+        const nums = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let idx = 0;
+        for (let r = 0; r < 3; r++) {
+          for (let c = 0; c < 3; c++) {
+            full[box + r][box + c] = nums[idx++];
+          }
+        }
+      }
+      solveGrid(full);
+
+      const sol = full.map(row => [...row]);
+      const puzzle = full.map(row => [...row]);
+
+      const positions = shuffle(Array.from({ length: 81 }, (_, i) => i));
+      const targetHoles = DIFFICULTY_HOLES[difficulty] || 45;
+      let removed = 0;
+
+      for (const pos of positions) {
+        if (removed >= targetHoles) break;
+        const r = Math.floor(pos / 9);
+        const c = pos % 9;
+        const backup = puzzle[r][c];
+        puzzle[r][c] = 0;
+
+        const testCopy = puzzle.map(row => [...row]);
+        if (countSolutions(testCopy, 2) === 1) {
+          removed++;
+        } else {
+          puzzle[r][c] = backup;
+        }
+      }
+
+      return { puzzle, sol };
+    }
+
+    // Отрисовка интерфейса
+    const boardEl = document.getElementById("board");
+    const numpadEl = document.getElementById("numpad");
+    const mistakesEl = document.getElementById("mistakes");
+    const timerEl = document.getElementById("timer");
+    const difficultyEl = document.getElementById("difficulty");
+    const btnNotes = document.getElementById("btn-notes");
+    const notesBadge = document.getElementById("notes-badge");
+    const hintsLeftEl = document.getElementById("hints-left");
+    const modalEl = document.getElementById("modal");
+
+    function initDOM() {
+      boardEl.innerHTML = "";
+      for (let r = 0; r < 9; r++) {
+        for (let c = 0; c < 9; c++) {
+          const cell = document.createElement("div");
+          cell.className = "cell";
+          cell.dataset.row = r;
+          cell.dataset.col = c;
+          cell.addEventListener("click", () => selectCell(r, c));
+          boardEl.appendChild(cell);
+        }
+      }
+
+      numpadEl.innerHTML = "";
+      for (let n = 1; n <= 9; n++) {
+        const btn = document.createElement("button");
+        btn.className = "num-btn";
+        btn.dataset.num = n;
+        btn.innerHTML = `<span>${n}</span><span class="num-count" id="cnt-${n}">9</span>`;
+        btn.addEventListener("click", () => handleNumberInput(n));
+        numpadEl.appendChild(btn);
+      }
+    }
+
+    function startNewGame() {
+      const diff = difficultyEl.value;
+      const { puzzle, sol } = generatePuzzle(diff);
+
+      solution = sol;
+      board = puzzle.map(row => [...row]);
+      fixed = puzzle.map(row => row.map(v => v !== 0));
+      notes = Array.from({ length: 9 }, () => Array.from({ length: 9 }, () => new Set()));
+      history = [];
+      selected = null;
+      mistakes = 0;
+      hintsLeft = 3;
+      seconds = 0;
+      gameOver = false;
+
+      modalEl.classList.remove("show");
+      updateTimerDisplay();
+      clearInterval(timerId);
+      timerId = setInterval(() => {
+        if (!gameOver) {
+          seconds++;
+          updateTimerDisplay();
+        }
+      }, 1000);
+
+      render();
+    }
+
+    function updateTimerDisplay() {
+      const m = String(Math.floor(seconds / 60)).padStart(2, "0");
+      const s = String(seconds % 60).padStart(2, "0");
+      timerEl.textContent = `${m}:${s}`;
+    }
+
+    function selectCell(r, c) {
+      if (gameOver) return;
+      selected = { r, c };
+      haptic("light");
+      render();
+    }
+
+    function saveHistory(r, c) {
+      history.push({
+        r,
+        c,
+        prevVal: board[r][c],
+        prevNotes: new Set(notes[r][c])
+      });
+    }
+
+    function handleNumberInput(num) {
+      if (gameOver || !selected) return;
+      const { r, c } = selected;
+      if (fixed[r][c]) return;
+
+      if (noteMode) {
+        if (board[r][c] !== 0) return;
+        saveHistory(r, c);
+        if (notes[r][c].has(num)) {
+          notes[r][c].delete(num);
+        } else {
+          notes[r][c].add(num);
+        }
+        haptic("light");
+        render();
+        return;
+      }
+
+      if (board[r][c] === num) return;
+
+      saveHistory(r, c);
+      board[r][c] = num;
+      notes[r][c].clear();
+
+      if (num !== solution[r][c]) {
+        mistakes++;
+        haptic("error");
+        if (mistakes >= 3) {
+          endGame(false);
+        }
+      } else {
+        // Удаляем эту цифру из заметок в той же строке, столбце и блоке
+        clearRelatedNotes(r, c, num);
+        haptic("medium");
+        checkWin();
+      }
+
+      render();
+    }
+
+    function clearRelatedNotes(row, col, num) {
+      const br = Math.floor(row / 3) * 3;
+      const bc = Math.floor(col / 3) * 3;
+      for (let i = 0; i < 9; i++) {
+        notes[row][i].delete(num);
+        notes[i][col].delete(num);
+      }
+      for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 3; j++) {
+          notes[br + i][bc + j].delete(num);
+        }
+      }
+    }
+
+    function handleErase() {
+      if (gameOver || !selected) return;
+      const { r, c } = selected;
+      if (fixed[r][c]) return;
+      if (board[r][c] === 0 && notes[r][c].size === 0) return;
+
+      saveHistory(r, c);
+      board[r][c] = 0;
+      notes[r][c].clear();
+      haptic("light");
+      render();
+    }
+
+    function handleUndo() {
+      if (gameOver || history.length === 0) return;
+      const last = history.pop();
+      board[last.r][last.c] = last.prevVal;
+      notes[last.r][last.c] = last.prevNotes;
+      selected = { r: last.r, c: last.c };
+      haptic("light");
+      render();
+    }
+
+    function handleHint() {
+      if (gameOver || hintsLeft <= 0) return;
+
+      let target = null;
+      if (selected && !fixed[selected.r][selected.c] && board[selected.r][selected.c] !== solution[selected.r][selected.c]) {
+        target = selected;
+      } else {
+        const candidates = [];
+        for (let r = 0; r < 9; r++) {
+          for (let c = 0; c < 9; c++) {
+            if (board[r][c] !== solution[r][c]) candidates.push({ r, c });
+          }
+        }
+        if (candidates.length === 0) return;
+        target = candidates[Math.floor(Math.random() * candidates.length)];
+      }
+
+      const { r, c } = target;
+      saveHistory(r, c);
+      board[r][c] = solution[r][c];
+      notes[r][c].clear();
+      clearRelatedNotes(r, c, solution[r][c]);
+      selected = { r, c };
+      hintsLeft--;
+      haptic("success");
+      checkWin();
+      render();
+    }
+
+    function checkWin() {
+      for (let r = 0; r < 9; r++) {
+        for (let c = 0; c < 9; c++) {
+          if (board[r][c] !== solution[r][c]) return;
+        }
+      }
+      endGame(true);
+    }
+
+    function endGame(won) {
+      gameOver = true;
+      clearInterval(timerId);
+      const title = document.getElementById("modal-title");
+      const text = document.getElementById("modal-text");
+
+      if (won) {
+        haptic("success");
+        const diffNames = { easy: "Лёгкий", medium: "Средний", hard: "Сложный" };
+        title.textContent = "Победа!";
+        text.textContent = `Уровень: ${diffNames[difficultyEl.value]}\nВремя: ${timerEl.textContent} • Ошибки: ${mistakes}/3`;
+      } else {
+        haptic("error");
+        title.textContent = "Игра окончена";
+        text.textContent = "Вы допустили 3 ошибки. Попробуйте ещё раз!";
+      }
+
+      setTimeout(() => modalEl.classList.add("show"), 250);
+    }
+
+    function render() {
+      mistakesEl.textContent = mistakes;
+      mistakesEl.parentElement.classList.toggle("mistakes-danger", mistakes >= 2);
+      hintsLeftEl.textContent = hintsLeft;
+
+      btnNotes.classList.toggle("active", noteMode);
+      notesBadge.textContent = noteMode ? "ON" : "OFF";
+
+      const selectedVal = selected ? board[selected.r][selected.c] : 0;
+      const counts = Array(10).fill(0);
+
+      const cells = boardEl.children;
+      for (let r = 0; r < 9; r++) {
+        for (let c = 0; c < 9; c++) {
+          const idx = r * 9 + c;
+          const cell = cells[idx];
+          const val = board[r][c];
+          if (val !== 0 && val === solution[r][c]) counts[val]++;
+
+          cell.className = "cell";
+          cell.innerHTML = "";
+
+          if (fixed[r][c]) {
+            cell.classList.add("fixed");
+          } else if (val !== 0) {
+            cell.classList.add("user-val");
+          }
+
+          if (val !== 0 && val !== solution[r][c]) {
+            cell.classList.add("error");
+          }
+
+          if (selected) {
+            const sameRow = r === selected.r;
+            const sameCol = c === selected.c;
+            const sameBox = Math.floor(r / 3) === Math.floor(selected.r / 3) &&
+                            Math.floor(c / 3) === Math.floor(selected.c / 3);
+
+            if (sameRow && sameCol) {
+              cell.classList.add("selected");
+            } else if (selectedVal !== 0 && val === selectedVal) {
+              cell.classList.add("same-num");
+            } else if (sameRow || sameCol || sameBox) {
+              cell.classList.add("highlight");
+            }
+          }
+
+          if (val !== 0) {
+            cell.textContent = val;
+          } else if (notes[r][c].size > 0) {
+            const grid = document.createElement("div");
+            grid.className = "notes-grid";
+            for (let n = 1; n <= 9; n++) {
+              const span = document.createElement("span");
+              span.className = "note-num";
+              span.textContent = notes[r][c].has(n) ? n : "";
+              grid.appendChild(span);
+            }
+            cell.appendChild(grid);
+          }
+        }
+      }
+
+      // Обновляем счётчики оставшихся цифр
+      for (let n = 1; n <= 9; n++) {
+        const btn = numpadEl.children[n - 1];
+        const left = 9 - counts[n];
+        document.getElementById(`cnt-${n}`).textContent = left > 0 ? left : "✓";
+        btn.classList.toggle("completed", left <= 0);
+      }
+    }
+
+    // Привязка кнопок
+    document.getElementById("btn-undo").addEventListener("click", handleUndo);
+    document.getElementById("btn-erase").addEventListener("click", handleErase);
+    document.getElementById("btn-hint").addEventListener("click", handleHint);
+    btnNotes.addEventListener("click", () => {
+      noteMode = !noteMode;
+      haptic("light");
+      render();
+    });
+    document.getElementById("btn-new-game").addEventListener("click", startNewGame);
+    document.getElementById("modal-btn").addEventListener("click", startNewGame);
+    difficultyEl.addEventListener("change", startNewGame);
+
+    // Поддержка клавиатуры (удобно для Telegram Desktop)
+    document.addEventListener("keydown", (e) => {
+      if (gameOver) return;
+      if (e.key >= "1" && e.key <= "9") {
+        handleNumberInput(Number(e.key));
+      } else if (e.key === "Backspace" || e.key === "Delete") {
+        handleErase();
+      } else if (e.key.toLowerCase() === "n") {
+        noteMode = !noteMode;
+        render();
+      } else if (selected) {
+        let { r, c } = selected;
+        if (e.key === "ArrowUp") r = (r + 8) % 9;
+        else if (e.key === "ArrowDown") r = (r + 1) % 9;
+        else if (e.key === "ArrowLeft") c = (c + 8) % 9;
+        else if (e.key === "ArrowRight") c = (c + 1) % 9;
+        else return;
+        e.preventDefault();
+        selectCell(r, c);
+      }
+    });
+
+    initDOM();
+    startNewGame();
+  </script>
+</body>
+</html>
